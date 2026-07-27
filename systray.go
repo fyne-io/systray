@@ -112,6 +112,7 @@ func RunWithExternalLoop(onReady, onExit func()) (start, end func()) {
 // To overcome some OS weirdness, On macOS versions before Catalina, calling
 // this does exactly the same as Run().
 func Register(onReady func(), onExit func()) {
+	quitOnce = sync.Once{}
 	if onReady == nil {
 		systrayReady = func() {}
 	} else {
