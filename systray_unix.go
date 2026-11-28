@@ -281,6 +281,49 @@ func quit() {
 	close(quitChan)
 }
 
+// sniIntrospection returns the StatusNotifierItem interface with Activate
+// omitted when no SetOnTapped handler is registered, matching the dispatch
+// behavior where Activate returns UnknownMethod without a handler.
+func sniIntrospection() introspect.Interface {
+	iface := notifier.IntrospectDataStatusNotifierItem
+	if getTappedLeft() == nil {
+		iface.Methods = withoutMethod(iface.Methods, "Activate")
+	}
+	return iface
+}
+
+// sniIntrospectable serves org.freedesktop.DBus.Introspectable dynamically
+// for the StatusNotifierItem object. Waiting on initialMenuBuilt (matching
+// GetLayout) ensures tap handlers registered inside onReady are visible to
+// callers, and generating the XML on demand avoids a stale startup snapshot.
+type sniIntrospectable struct{}
+
+func (sniIntrospectable) Introspect() (string, *dbus.Error) {
+	initialMenuBuilt.Wait()
+	node := introspect.Node{
+		Name: path,
+		Interfaces: []introspect.Interface{
+			introspect.IntrospectData,
+			prop.IntrospectData,
+			sniIntrospection(),
+		},
+	}
+	return introspect.NewIntrospectable(&node).Introspect()
+}
+
+// withoutMethod returns a copy of methods without the named method. The
+// receiver is resliced with zero capacity so the backing array of the shared
+// generated data is never mutated.
+func withoutMethod(methods []introspect.Method, name string) []introspect.Method {
+	out := methods[:0:0]
+	for _, m := range methods {
+		if m.Name != name {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 func nativeStart() {
 	systrayReady()
 	conn, err := dbus.SessionBus()
@@ -315,15 +358,7 @@ func nativeStart() {
 		return
 	}
 
-	node := introspect.Node{
-		Name: path,
-		Interfaces: []introspect.Interface{
-			introspect.IntrospectData,
-			prop.IntrospectData,
-			notifier.IntrospectDataStatusNotifierItem,
-		},
-	}
-	err = conn.Export(introspect.NewIntrospectable(&node), path,
+	err = conn.Export(sniIntrospectable{}, path,
 		"org.freedesktop.DBus.Introspectable")
 	if err != nil {
 		log.Printf("systray error: failed to export node introspection: %s\n", err)
@@ -475,7 +510,7 @@ func (t *tray) createPropSpec() map[string]map[string]*prop.Prop {
 				Callback: nil,
 			},
 			"ItemIsMenu": {
-				Value:    tappedLeft == nil && tappedRight == nil,
+				Value:    getTappedLeft() == nil && getTappedRight() == nil,
 				Writable: false,
 				Emit:     prop.EmitTrue,
 				Callback: nil,

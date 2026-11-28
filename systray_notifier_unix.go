@@ -15,29 +15,32 @@ func newLeftRightNotifierItem() notifier.StatusNotifierItemer {
 }
 
 func (i *leftRightNotifierItem) Activate(_, _ int32) *dbus.Error {
-	if f := tappedLeft; f == nil {
+	f := getTappedLeft()
+	if f == nil {
 		return &dbus.ErrMsgUnknownMethod
 	}
 
-	tappedLeft()
+	f()
 	return nil
 }
 
 func (i *leftRightNotifierItem) ContextMenu(_, _ int32) *dbus.Error {
-	if f := tappedRight; f == nil {
+	f := getTappedRight()
+	if f == nil {
 		return &dbus.ErrMsgUnknownMethod
 	}
 
-	tappedRight()
+	f()
 	return nil
 }
 
 func (i *leftRightNotifierItem) SecondaryActivate(_, _ int32) *dbus.Error {
-	if f := tappedRight; f == nil {
+	f := getTappedRight()
+	if f == nil {
 		return &dbus.ErrMsgUnknownMethod
 	}
 
-	tappedRight()
+	f()
 	return nil
 }
 

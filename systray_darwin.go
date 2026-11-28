@@ -230,7 +230,7 @@ func resetMenu() {
 
 //export systray_left_click
 func systray_left_click() {
-	if fn := tappedLeft; fn != nil {
+	if fn := getTappedLeft(); fn != nil {
 		fn()
 		return
 	}
@@ -240,7 +240,7 @@ func systray_left_click() {
 
 //export systray_right_click
 func systray_right_click() {
-	if fn := tappedRight; fn != nil {
+	if fn := getTappedRight(); fn != nil {
 		fn()
 		return
 	}
