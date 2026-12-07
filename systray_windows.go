@@ -300,12 +300,13 @@ var wt = winTray{}
 // https://msdn.microsoft.com/en-us/library/windows/desktop/ms633573(v=vs.85).aspx
 func (t *winTray) wndProc(hWnd windows.Handle, message uint32, wParam, lParam uintptr) (lResult uintptr) {
 	const (
-		WM_RBUTTONUP  = 0x0205
-		WM_LBUTTONUP  = 0x0202
-		WM_COMMAND    = 0x0111
-		WM_ENDSESSION = 0x0016
-		WM_CLOSE      = 0x0010
-		WM_DESTROY    = 0x0002
+		WM_RBUTTONUP     = 0x0205
+		WM_LBUTTONUP     = 0x0202
+		WM_LBUTTONDBLCLK = 0x0203
+		WM_COMMAND       = 0x0111
+		WM_ENDSESSION    = 0x0016
+		WM_CLOSE         = 0x0010
+		WM_DESTROY       = 0x0002
 	)
 	switch message {
 	case WM_COMMAND:
@@ -332,6 +333,8 @@ func (t *winTray) wndProc(hWnd windows.Handle, message uint32, wParam, lParam ui
 		switch lParam {
 		case WM_LBUTTONUP:
 			systrayLeftClick()
+		case WM_LBUTTONDBLCLK:
+			systrayDoubleClick()
 		case WM_RBUTTONUP:
 			systrayRightClick()
 		}
@@ -1210,6 +1213,18 @@ func resetMenu() {
 func systrayLeftClick() {
 	if fn := tappedLeft; fn != nil {
 		fn()
+		return
+	}
+	if tappedDouble.Load() != nil {
+		return
+	}
+
+	wt.showMenu()
+}
+
+func systrayDoubleClick() {
+	if fn := tappedDouble.Load(); fn != nil {
+		(*fn)()
 		return
 	}
 
