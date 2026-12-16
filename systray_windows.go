@@ -1208,7 +1208,7 @@ func resetMenu() {
 }
 
 func systrayLeftClick() {
-	if fn := tappedLeft; fn != nil {
+	if fn := getTappedLeft(); fn != nil {
 		fn()
 		return
 	}
@@ -1217,7 +1217,7 @@ func systrayLeftClick() {
 }
 
 func systrayRightClick() {
-	if fn := tappedRight; fn != nil {
+	if fn := getTappedRight(); fn != nil {
 		fn()
 		return
 	}

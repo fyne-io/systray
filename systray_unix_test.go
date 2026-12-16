@@ -6,7 +6,12 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/godbus/dbus/v5/introspect"
 
 	"fyne.io/systray/internal/generated/notifier"
 )
@@ -59,5 +64,85 @@ func TestArgbForImage(t *testing.T) {
 	}
 	if got := argbForImage(img); !bytes.Equal(got, want) {
 		t.Errorf("argbForImage = % X, want % X", got, want)
+	}
+}
+
+func hasMethod(methods []introspect.Method, name string) bool {
+	for _, m := range methods {
+		if m.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// TestSNIIntrospectionActivate pins that Activate is advertised only while a
+// SetOnTapped handler is registered, while other SNI methods and the shared
+// generated descriptor stay intact.
+func TestSNIIntrospectionActivate(t *testing.T) {
+	prevLeft, prevRight := getTappedLeft(), getTappedRight()
+	t.Cleanup(func() {
+		SetOnTapped(prevLeft)
+		SetOnSecondaryTapped(prevRight)
+	})
+
+	SetOnTapped(nil)
+	SetOnSecondaryTapped(nil)
+	iface := sniIntrospection()
+	if hasMethod(iface.Methods, "Activate") {
+		t.Error("Activate must not be advertised without SetOnTapped")
+	}
+	if !hasMethod(iface.Methods, "SecondaryActivate") {
+		t.Error("SecondaryActivate must remain advertised")
+	}
+	if !hasMethod(notifier.IntrospectDataStatusNotifierItem.Methods, "Activate") {
+		t.Error("shared IntrospectDataStatusNotifierItem must not be mutated")
+	}
+
+	SetOnTapped(func() {})
+	iface = sniIntrospection()
+	if !hasMethod(iface.Methods, "Activate") {
+		t.Error("Activate must be advertised after SetOnTapped")
+	}
+}
+
+// TestSNIIntrospectableWaitsForOnReady verifies that dynamic introspection
+// waits for onReady (initialMenuBuilt) so SetOnTapped registered inside
+// onReady is never lost to a startup race.
+func TestSNIIntrospectableWaitsForOnReady(t *testing.T) {
+	prevLeft := getTappedLeft()
+	t.Cleanup(func() { SetOnTapped(prevLeft) })
+
+	SetOnTapped(nil)
+	initialMenuBuilt.Add(1)
+	var doneOnce sync.Once
+	release := func() { doneOnce.Do(initialMenuBuilt.Done) }
+	t.Cleanup(release)
+
+	done := make(chan string, 1)
+	go func() {
+		xml, dbusErr := (sniIntrospectable{}).Introspect()
+		if dbusErr != nil {
+			t.Errorf("Introspect returned unexpected error: %v", dbusErr)
+		}
+		done <- xml
+	}()
+
+	select {
+	case <-done:
+		t.Fatal("Introspect returned before initialMenuBuilt finished")
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	SetOnTapped(func() {})
+	release()
+
+	select {
+	case xml := <-done:
+		if !strings.Contains(xml, `name="Activate"`) {
+			t.Errorf("Introspect XML missing Activate registered in onReady:\n%s", xml)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Introspect did not return after initialMenuBuilt finished")
 	}
 }

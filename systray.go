@@ -11,6 +11,7 @@ import (
 
 var (
 	systrayReady, systrayExit func()
+	tappedLock                sync.RWMutex
 	tappedLeft, tappedRight   func()
 	systrayExitCalled         bool
 	menuItems                 = make(map[uint32]*MenuItem)
@@ -180,11 +181,29 @@ func Quit() {
 }
 
 func SetOnTapped(f func()) {
+	tappedLock.Lock()
 	tappedLeft = f
+	tappedLock.Unlock()
 }
 
 func SetOnSecondaryTapped(f func()) {
+	tappedLock.Lock()
 	tappedRight = f
+	tappedLock.Unlock()
+}
+
+func getTappedLeft() func() {
+	tappedLock.RLock()
+	f := tappedLeft
+	tappedLock.RUnlock()
+	return f
+}
+
+func getTappedRight() func() {
+	tappedLock.RLock()
+	f := tappedRight
+	tappedLock.RUnlock()
+	return f
 }
 
 // Show shows the systray icon, keeping the tray and its menu running.
