@@ -3,10 +3,13 @@
 package systray
 
 import (
+	"bytes"
 	"crypto/md5"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"image/png"
 	"io/ioutil"
 	"log"
 	"os"
@@ -1084,6 +1087,81 @@ func SetIconFromFilePath(iconFilePath string) error {
 		return fmt.Errorf("failed to set icon: %v", err)
 	}
 	return nil
+}
+
+// packPNGsToICO wraps one or more PNG images (each at most 256x256) into a
+// multi-size ICO container supported by Windows LoadImage.
+func packPNGsToICO(list [][]byte) ([]byte, error) {
+	type icoEntry struct {
+		w, h byte
+		data []byte
+	}
+	entries := make([]icoEntry, 0, len(list))
+	for _, b := range list {
+		if len(b) == 0 {
+			continue
+		}
+		cfg, err := png.DecodeConfig(bytes.NewReader(b))
+		if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 256 || cfg.Height > 256 {
+			continue
+		}
+		if _, err := png.Decode(bytes.NewReader(b)); err != nil {
+			continue
+		}
+		w, h := byte(cfg.Width), byte(cfg.Height)
+		if cfg.Width == 256 {
+			w = 0
+		}
+		if cfg.Height == 256 {
+			h = 0
+		}
+		entries = append(entries, icoEntry{w: w, h: h, data: b})
+		if len(entries) == 0xffff {
+			break
+		}
+	}
+	if len(entries) == 0 {
+		return nil, errors.New("no valid PNG images (<=256x256) provided")
+	}
+
+	headerSize := 6 + 16*len(entries)
+	total := headerSize
+	for _, e := range entries {
+		total += len(e.data)
+	}
+
+	out := make([]byte, 0, total)
+	// ICONDIR (6 bytes): reserved=0, type=1 (ICO), count=len(entries)
+	out = binary.LittleEndian.AppendUint16(out, 0)
+	out = binary.LittleEndian.AppendUint16(out, 1)
+	out = binary.LittleEndian.AppendUint16(out, uint16(len(entries)))
+
+	offset := uint32(headerSize)
+	for _, e := range entries {
+		// ICONDIRENTRY (16 bytes)
+		out = append(out, e.w, e.h, 0, 0)
+		out = binary.LittleEndian.AppendUint16(out, 1)
+		out = binary.LittleEndian.AppendUint16(out, 32)
+		out = binary.LittleEndian.AppendUint32(out, uint32(len(e.data)))
+		out = binary.LittleEndian.AppendUint32(out, offset)
+		offset += uint32(len(e.data))
+	}
+	for _, e := range entries {
+		out = append(out, e.data...)
+	}
+	return out, nil
+}
+
+func setIcons(list [][]byte) {
+	if len(list) == 0 {
+		return
+	}
+	icoBytes, err := packPNGsToICO(list)
+	if err != nil {
+		log.Printf("systray error: unable to set icons: %s\n", err)
+		return
+	}
+	SetIcon(icoBytes)
 }
 
 // SetTemplateIcon sets the systray icon as a template icon (on macOS), falling back

@@ -161,6 +161,41 @@ func SetIconFromFilePath(iconFilePath string) error {
 	return nil
 }
 
+func setIcons(list [][]byte) {
+	if len(list) == 0 {
+		return
+	}
+	total := 0
+	lengths := make([]C.int, 0, len(list))
+	for _, b := range list {
+		if len(b) == 0 {
+			continue
+		}
+		total += len(b)
+		lengths = append(lengths, C.int(len(b)))
+	}
+	if len(lengths) == 0 {
+		log.Printf("systray error: unable to set icons: no valid images provided\n")
+		return
+	}
+
+	buf := make([]byte, 0, total)
+	for _, b := range list {
+		if len(b) == 0 {
+			continue
+		}
+		buf = append(buf, b...)
+	}
+	if !C.setIcons(
+		(*C.char)(unsafe.Pointer(&buf[0])),
+		(*C.int)(unsafe.Pointer(&lengths[0])),
+		C.int(len(lengths)),
+		false,
+	) {
+		log.Printf("systray error: unable to set icons: no valid images provided\n")
+	}
+}
+
 // SetTitle sets the systray title, only available on Mac and Linux.
 func SetTitle(title string) {
 	C.setTitle(C.CString(title))

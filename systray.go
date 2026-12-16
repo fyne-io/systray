@@ -204,6 +204,15 @@ func Hide() {
 	setVisible(false)
 }
 
+// SetIcons sets the systray icon from multiple images of different sizes.
+// Each entry should contain PNG image bytes. Hosts choose the entry best matching
+// the display scale and panel size. Calling SetIcons replaces any icon previously
+// set by SetIcon or SetTemplateIcon, and vice versa. Empty input or entries with
+// no valid images leave the current icon unchanged.
+func SetIcons(icons ...[]byte) {
+	setIcons(icons)
+}
+
 // AddMenuItem adds a menu item with the designated title and tooltip.
 // It can be safely invoked from different goroutines.
 // Created menu items are checkable on Windows and OSX by default. For Linux you have to use AddMenuItemCheckbox
