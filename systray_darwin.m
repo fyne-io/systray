@@ -446,6 +446,34 @@ void setIcon(const char* iconBytes, int length, bool template) {
   }
 }
 
+bool setIcons(const char* iconBytes, const int* lengths, int count, bool template) {
+  @autoreleasepool {
+    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)];
+    const char *cursor = iconBytes;
+    int added = 0;
+    for (int i = 0; i < count; i++) {
+      int len = lengths[i];
+      if (len <= 0) {
+        continue;
+      }
+      NSData *data = [NSData dataWithBytes:cursor length:len];
+      cursor += len;
+      NSArray *reps = [NSBitmapImageRep imageRepsWithData:data];
+      for (NSImageRep *rep in reps) {
+        [rep setSize:NSMakeSize(16, 16)];
+        [image addRepresentation:rep];
+        added++;
+      }
+    }
+    if (added == 0) {
+      return false;
+    }
+    image.template = template;
+    runInMainThread(@selector(setIcon:), (id)image);
+    return true;
+  }
+}
+
 void setMenuItemIcon(const char* iconBytes, int length, int menuId, bool template) {
   NSData* buffer = [NSData dataWithBytes: iconBytes length:length];
   @autoreleasepool {

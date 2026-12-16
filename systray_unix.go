@@ -83,14 +83,28 @@ func SetIconThemePath(themePath string) {
 	props.SetMust("org.kde.StatusNotifierItem", "IconThemePath", iconThemePath)
 }
 
-// iconPixmapValue returns the IconPixmap property value.
-// If iconData is empty, it returns an empty array to allow fallback to IconName;
-// otherwise, it returns the converted pixel data.
-func iconPixmapValue(iconData []byte) []PX {
+// iconPixmapValue returns the IconPixmap property value, preferring the
+// multi-size list from SetIcons over the single image from SetIcon.
+// With neither set it returns an empty array, allowing a fallback to IconName.
+func iconPixmapValue(iconData []byte, iconPixmaps []PX) []PX {
+	if len(iconPixmaps) > 0 {
+		return iconPixmaps
+	}
 	if len(iconData) == 0 {
 		return []PX{}
 	}
 	return []PX{convertToPixels(iconData)}
+}
+
+// pixmapsFromBytes converts each valid image to an SNI icon pixmap.
+func pixmapsFromBytes(list [][]byte) []PX {
+	out := make([]PX, 0, len(list))
+	for _, b := range list {
+		if px := convertToPixels(b); px.W > 0 && px.H > 0 {
+			out = append(out, px)
+		}
+	}
+	return out
 }
 
 // SetTemplateIcon sets the systray icon as a template icon (on macOS), falling back
@@ -108,6 +122,7 @@ func SetTemplateIcon(templateIconBytes []byte, regularIconBytes []byte) {
 func SetIcon(iconBytes []byte) {
 	instance.lock.Lock()
 	instance.iconData = iconBytes
+	instance.iconPixmaps = nil
 	props := instance.props
 	conn := instance.conn
 	defer instance.lock.Unlock()
@@ -116,8 +131,11 @@ func SetIcon(iconBytes []byte) {
 		return
 	}
 
-	props.SetMust("org.kde.StatusNotifierItem", "IconPixmap",
-		[]PX{convertToPixels(iconBytes)})
+	if dbusErr := props.Set("org.kde.StatusNotifierItem", "IconPixmap",
+		dbus.MakeVariant([]PX{convertToPixels(iconBytes)})); dbusErr != nil {
+		log.Printf("systray error: failed to set IconPixmap prop: %s\n", dbusErr)
+		return
+	}
 	if conn == nil {
 		return
 	}
@@ -141,6 +159,45 @@ func SetIconFromFilePath(iconFilePath string) error {
 	}
 	SetIcon(bytes)
 	return nil
+}
+
+func setIcons(list [][]byte) {
+	if len(list) == 0 {
+		return
+	}
+	pixmaps := pixmapsFromBytes(list)
+	if len(pixmaps) == 0 {
+		log.Printf("systray error: unable to set icons: no valid images provided\n")
+		return
+	}
+
+	instance.lock.Lock()
+	instance.iconData = nil
+	instance.iconPixmaps = pixmaps
+	props := instance.props
+	conn := instance.conn
+	defer instance.lock.Unlock()
+
+	if props == nil {
+		return
+	}
+
+	if dbusErr := props.Set("org.kde.StatusNotifierItem", "IconPixmap",
+		dbus.MakeVariant(pixmaps)); dbusErr != nil {
+		log.Printf("systray error: failed to set IconPixmap prop: %s\n", dbusErr)
+		return
+	}
+	if conn == nil {
+		return
+	}
+
+	err := notifier.Emit(conn, &notifier.StatusNotifierItem_NewIconSignal{
+		Path: path,
+		Body: &notifier.StatusNotifierItem_NewIconSignalBody{},
+	})
+	if err != nil {
+		log.Printf("systray error: failed to emit new icon signal: %s\n", err)
+	}
 }
 
 // SetTitle sets the systray title, only available on Mac and Linux.
@@ -411,6 +468,8 @@ type tray struct {
 
 	// icon data for the main systray icon
 	iconData []byte
+	// multi-size icon pixmaps set by SetIcons; takes precedence over iconData when non-empty
+	iconPixmaps []PX
 	// title and tooltip state
 	title, tooltipTitle string
 	// hidden is set by Hide: the item is Passive.
@@ -463,7 +522,7 @@ func (t *tray) createPropSpec() map[string]map[string]*prop.Prop {
 				Callback: nil,
 			},
 			"IconPixmap": {
-				Value:    iconPixmapValue(t.iconData),
+				Value:    iconPixmapValue(t.iconData, t.iconPixmaps),
 				Writable: true,
 				Emit:     prop.EmitTrue,
 				Callback: nil,
