@@ -29,6 +29,7 @@ var (
 	pCreateCompatibleDC     = g32.NewProc("CreateCompatibleDC")
 	pCreateDIBSection       = g32.NewProc("CreateDIBSection")
 	pDeleteDC               = g32.NewProc("DeleteDC")
+	pDeleteObject           = g32.NewProc("DeleteObject")
 	pSelectObject           = g32.NewProc("SelectObject")
 
 	k32              = windows.NewLazySystemDLL("Kernel32.dll")
@@ -225,7 +226,8 @@ type winTray struct {
 	muMenuOf sync.RWMutex
 	// menuItemIcons maintains the bitmap of each menu item (if applies). It's
 	// needed to show the icon correctly when showing a previously hidden menu
-	// item again.
+	// item again. The bitmaps are owned by winTray: whoever takes a bitmap out
+	// of this map, under muMenuItemIcons, deletes it exactly once.
 	menuItemIcons   map[uint32]windows.Handle
 	muMenuItemIcons sync.RWMutex
 	visibleItems    map[uint32][]uint32
@@ -661,9 +663,11 @@ func (t *winTray) addOrUpdateMenuItem(menuItemId uint32, parentId uint32, title,
 	if checked {
 		mi.State |= MFS_CHECKED
 	}
+	// Hold the read lock until the item has been updated, so that a bitmap
+	// replaced in the meantime is not deleted while it is being set on the item.
 	t.muMenuItemIcons.RLock()
+	defer t.muMenuItemIcons.RUnlock()
 	hIcon := t.menuItemIcons[menuItemId]
-	t.muMenuItemIcons.RUnlock()
 	if hIcon > 0 {
 		mi.Mask |= MIIM_BITMAP
 		mi.BMPItem = hIcon
@@ -930,10 +934,16 @@ func iconToBitmap(hIcon windows.Handle) (windows.Handle, error) {
 	cx, _, _ := pGetSystemMetrics.Call(SM_CXSMICON)
 	cy, _, _ := pGetSystemMetrics.Call(SM_CYSMICON)
 	hMemBmp, err := create32BitHBitmap(hMemDC, int32(cx), int32(cy))
+	if err != nil {
+		return 0, err
+	}
 	hOriginalBmp, _, _ := pSelectObject.Call(hMemDC, hMemBmp)
 	defer pSelectObject.Call(hMemDC, hOriginalBmp)
 	res, _, err := pDrawIconEx.Call(hMemDC, 0, 0, uintptr(hIcon), cx, cy, 0, uintptr(0), DI_NORMAL)
 	if res == 0 {
+		// A bitmap must not be deleted while it is selected into a DC.
+		pSelectObject.Call(hMemDC, hOriginalBmp)
+		pDeleteObject.Call(hMemBmp)
 		return 0, err
 	}
 	return windows.Handle(hMemBmp), nil
@@ -1135,12 +1145,21 @@ func (item *MenuItem) SetIconFromFilePath(iconFilePath string) error {
 		return fmt.Errorf("unable to convert icon to bitmap: %s", err)
 	}
 	wt.muMenuItemIcons.Lock()
+	old := wt.menuItemIcons[uint32(item.id)]
 	wt.menuItemIcons[uint32(item.id)] = h
 	wt.muMenuItemIcons.Unlock()
 
 	err = wt.addOrUpdateMenuItem(uint32(item.id), item.parentId(), item.title, item.shortcutText(), item.disabled, item.checked)
 	if err != nil {
+		// The item may still show the old bitmap, so it is not deleted.
 		return fmt.Errorf("unable to addOrUpdateMenuItem: %s", err)
+	}
+	if old != 0 && old != h {
+		// The item now shows the new bitmap. Taking the write lock waits for
+		// any addOrUpdateMenuItem that read the old one before it was replaced.
+		wt.muMenuItemIcons.Lock()
+		pDeleteObject.Call(uintptr(old))
+		wt.muMenuItemIcons.Unlock()
 	}
 	return nil
 }
@@ -1203,7 +1222,17 @@ func resetMenu() {
 	wt.visibleItems = make(map[uint32][]uint32)
 	wt.menus = make(map[uint32]windows.Handle)
 	wt.menuOf = make(map[uint32]windows.Handle)
+	// A menu does not own the bitmaps set as its items' hbmpItem: DestroyMenu
+	// does not free them. The menu that showed them is gone, so they are
+	// deleted here.
+	wt.muMenuItemIcons.Lock()
+	for _, h := range wt.menuItemIcons {
+		if h != 0 {
+			pDeleteObject.Call(uintptr(h))
+		}
+	}
 	wt.menuItemIcons = make(map[uint32]windows.Handle)
+	wt.muMenuItemIcons.Unlock()
 	wt.createMenu()
 }
 
