@@ -1225,10 +1225,7 @@ func systrayLeftClick() {
 func systrayDoubleClick() {
 	if fn := tappedDouble.Load(); fn != nil {
 		(*fn)()
-		return
 	}
-
-	wt.showMenu()
 }
 
 func systrayRightClick() {
