@@ -12,6 +12,7 @@ import (
 var (
 	systrayReady, systrayExit func()
 	tappedLeft, tappedRight   func()
+	tappedDouble              atomic.Pointer[func()]
 	systrayExitCalled         bool
 	menuItems                 = make(map[uint32]*MenuItem)
 	menuItemsLock             sync.RWMutex
@@ -202,6 +203,17 @@ func Show() {
 // starts hidden.
 func Hide() {
 	setVisible(false)
+}
+
+// SetOnDoubleTapped sets the handler for a left double-click on the tray icon (Windows only).
+// While it is set and no SetOnTapped handler is, a single left click does not open the menu.
+// The handler runs on the tray's message thread.
+func SetOnDoubleTapped(f func()) {
+	if f == nil {
+		tappedDouble.Store(nil)
+		return
+	}
+	tappedDouble.Store(&f)
 }
 
 // AddMenuItem adds a menu item with the designated title and tooltip.
