@@ -122,11 +122,30 @@ type notifyIconData struct {
 	Tip                        [128]uint16
 	State, StateMask           uint32
 	Info                       [256]uint16
-	Timeout, Version           uint32
+	TimeoutOrVersion           uint32 // uTimeout and uVersion share a union.
 	InfoTitle                  [64]uint16
 	InfoFlags                  uint32
 	GuidItem                   windows.GUID
 	BalloonIcon                windows.Handle
+}
+
+func (nid *notifyIconData) setTip(src string) error {
+	b, err := windows.UTF16FromString(src)
+	if err != nil {
+		return err
+	}
+
+	if len(b) > len(nid.Tip) {
+		// Reserve space for the terminator without splitting a surrogate pair.
+		n := len(nid.Tip) - 1
+		if 0xD800 <= b[n-1] && b[n-1] <= 0xDBFF {
+			n--
+		}
+		b = b[:n+1]
+		b[n] = 0
+	}
+	copy(nid.Tip[:], b)
+	return nil
 }
 
 func (nid *notifyIconData) add() error {
@@ -280,14 +299,11 @@ func (t *winTray) setTooltip(src string) error {
 	}
 
 	const NIF_TIP = 0x00000004
-	b, err := windows.UTF16FromString(src)
-	if err != nil {
-		return err
-	}
-
 	t.muNID.Lock()
 	defer t.muNID.Unlock()
-	copy(t.nid.Tip[:], b[:])
+	if err := t.nid.setTip(src); err != nil {
+		return err
+	}
 	t.nid.Flags |= NIF_TIP
 	t.nid.Size = uint32(unsafe.Sizeof(*t.nid))
 
@@ -1148,8 +1164,9 @@ func (item *MenuItem) SetIconFromFilePath(iconFilePath string) error {
 	return nil
 }
 
-// SetTooltip sets the systray tooltip to display on mouse hover of the tray icon,
-// only available on Mac and Windows.
+// SetTooltip sets the systray tooltip to display on mouse hover of the tray icon.
+// On Windows, SetTooltip truncates the text to at most 127 UTF-16 code units
+// without splitting a surrogate pair, before passing it to the shell.
 func SetTooltip(tooltip string) {
 	if err := wt.setTooltip(tooltip); err != nil {
 		log.Printf("systray error: unable to set tooltip: %s\n", err)
