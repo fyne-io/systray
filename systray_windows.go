@@ -1162,7 +1162,8 @@ func (item *MenuItem) SetIconFromFilePath(iconFilePath string) error {
 }
 
 // SetTooltip sets the systray tooltip to display on mouse hover of the tray icon.
-// Windows limits the tooltip to 127 UTF-16 code units.
+// On Windows, SetTooltip truncates the text to at most 127 UTF-16 code units
+// without splitting a surrogate pair, before passing it to the shell.
 func SetTooltip(tooltip string) {
 	if err := wt.setTooltip(tooltip); err != nil {
 		log.Printf("systray error: unable to set tooltip: %s\n", err)
